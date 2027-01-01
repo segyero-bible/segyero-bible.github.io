@@ -6,6 +6,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0)
 const svg = p => `<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
 const I = {
   book: svg('<path d="M12 6c-2-1.5-5-2-9-2v14c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14"/>'),
+  bible: svg('<path d="M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM4 19a2 2 0 0 1 2-2h13M12 6v7M9.500 8.500h5"/>'), down: svg('<path d="M6 9l6 6 6-6"/>'),
   cal: svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
   talk: svg('<path d="M4 4h16v12H10l-5 4v-4H4z"/>'),
   people: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-4 3-6 6.500-6s6.500 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2.300.8 3.500 2.700 3.500 5.500"/>'),
@@ -15,8 +16,8 @@ const I = {
 
 /* ---------- 저장 ---------- */
 /* 이 폰에 늘 남는 것(DEV)과 로그인에 딸린 것을 나눔. '로그인 유지'를 안 켜면 뒤의 것은 앱을 닫을 때 사라짐 */
-let S = { size: 0, code: '', keep: false, memos: {}, pend: null, reads: {}, q: {}, token: '', data: null, guest: false, seen: '' };
-const DEV = ['size', 'code', 'keep', 'memos', 'pend'], pickS = f => Object.fromEntries(Object.entries(S).filter(([k]) => f(k)));
+let S = { ver: 'krv', bk: {}, size: 0, code: '', keep: false, memos: {}, pend: null, reads: {}, q: {}, token: '', data: null, guest: false, seen: '' };
+const DEV = ['ver', 'bk', 'size', 'code', 'keep', 'memos', 'pend'], pickS = f => Object.fromEntries(Object.entries(S).filter(([k]) => f(k)));
 const save = () => {
   const stay = S.keep || S.guest || !S.token;
   try {
@@ -76,6 +77,7 @@ function take(r) {
   S.reads = {}; for (let i = 0; i < N; i++) if (r.me.reads[i] === '1') S.reads[i] = 1;
   for (const d in S.q) S.q[d] ? S.reads[d] = 1 : delete S.reads[d];
   if (S.guest && S.memos.guest) { S.memos[r.me.id] = { ...S.memos.guest, ...S.memos[r.me.id] }; delete S.memos.guest; }
+  if (S.guest && S.bk.guest) { const o = S.bk[r.me.id] || {}; S.bk[r.me.id] = { last: S.bk.guest.last || o.last, ch: { ...S.bk.guest.ch, ...o.ch } }; delete S.bk.guest; }
   S.data = merge(S.data?.me.id === r.me.id ? S.data : null, r); S.guest = false; if (r.code) S.code = r.code; save();
 }
 /* 서버는 최근 기록만 보냄. 더 불러온 이전 글(k = 시트 줄 번호)은 이어 붙여 둠 */
@@ -117,13 +119,18 @@ function mark(d, on) {
   if (on) toast(count() === N ? '2027년 1년 1독을 마치셨습니다. 축하드립니다.' : d === today() ? '오늘 말씀을 읽으셨습니다.' : `${dateText(d)} 말씀을 체크했습니다.`);
 }
 
-/* ---------- 성경 본문 (개역한글) ---------- */
-const TEXT = {}, asked = {};
-function book(b) {
-  if (!TEXT[b] && !asked[b]) asked[b] = fetch(`bible/${BOOKS[b][2]}.json`).then(r => { if (!r.ok) throw 0; return r.json(); })
-    .then(t => { TEXT[b] = t; if (R || mode === 'verse') render(); }).catch(() => { delete asked[b]; if (R?.b === b) { R.bad = true; render(); } });
-  return TEXT[b];
+/* ---------- 성경 본문 ---------- */
+const VERS = { krv: ['개역한글', '', '본문: 성경전서 개역한글판 (대한성서공회)'], kjv: ['KJV', 'kjv/', '본문: King James Version (1769)'] };
+const TEXT = {}, asked = {}, ver = () => VERS[S.ver] ? S.ver : 'krv';
+function book(b, z = 'krv') {
+  const k = z + b;
+  if (!TEXT[k] && !asked[k]) asked[k] = fetch(`bible/${VERS[z][1]}${BOOKS[b][2]}.json`).then(r => { if (!r.ok) throw 0; return r.json(); })
+    .then(t => { TEXT[k] = t; if (P) fillPick(); else if (R || mode === 'verse') render(); }).catch(() => { delete asked[k]; if (P) { if (P.b === b) P.bad = true; fillPick(); } else if (R?.b === b) { R.bad = true; render(); } });
+  return TEXT[k];
 }
+/* 이 폰에 남기는 읽은 장과 마지막으로 읽던 장 */
+const mine = () => S.bk[who()] ||= { ch: {} };
+const readCh = (b, c) => !!mine().ch[b + '.' + c] || has(dayOf(b, c));
 const okVerse = p => BOOKS[p.b] && p.c >= 1 && p.c <= BOOKS[p.b][3] && p.v.length;
 const spans = v => v.reduce((a, n) => { const l = a[a.length - 1]; l && l[1] === n - 1 ? l[1] = n : a.push([n, n]); return a; }, []).map(([x, y]) => range(x, y)).join(', ');
 const ref = p => `${BOOKS[p.b][0]} ${p.c}:${spans(p.v)}`;
@@ -131,10 +138,10 @@ const myVerses = (b, c) => (S.data?.my || []).filter(p => p.b === b && p.c === c
 function dayOf(b, c) { const i = CH.findIndex(x => x[0] === b && x[1] === c); let d = 0; while (d < N - 1 && START[d + 1] <= i) d++; return d; }
 
 /* ---------- 화면 ---------- */
-let R = null, mode = 'post', cheerN = 5;
+let P = null, R = null, mode = 'post', cheerN = 5;
 const HL = { y: '노랑', g: '초록', b: '파랑', p: '분홍', v: '보라' };
 let tab = 'today', day = today(), month = new Date().getFullYear() === 2027 ? new Date().getMonth() : 0, find = '';
-const TABS = [['today', '읽기', I.book], ['cal', '달력', I.cal], ['talk', '나눔', I.talk], ['people', '성도', I.people]];
+const TABS = [['today', '읽기', I.book], ['bible', '성경', I.bible], ['cal', '달력', I.cal], ['talk', '나눔', I.talk], ['people', '성도', I.people]];
 const VERSES = [
   ['주의 말씀은 내 발에 등이요 내 길에 빛이니이다', '시편 119:105'],
   ['서로 돌아보아 사랑과 선행을 격려하며', '히브리서 10:24'],
@@ -146,8 +153,9 @@ function render() {
   const inside = S.token || S.guest;
   $('#top').innerHTML = `<div><img src="emblem.png" alt=""><b>2027 성경읽기<small>세계로교회</small></b>${inside ? `<button class="me" data-a="me">${esc(S.data?.me.name || '내 설정')}</button>` : ''}</div>`;
   $('#tabs').hidden = !inside; $('#tabs').style.display = inside ? '' : 'none';
-  $('#tabs').innerHTML = TABS.map(t => `<button data-a="tab" data-v="${t[0]}" ${!R && tab === t[0] ? 'aria-current="page"' : ''}>${t[2]}${t[1]}${t[0] === 'today' && newCheers().length ? '<i></i>' : ''}</button>`).join('');
-  $('#main').innerHTML = inside && R ? vReader() : inside ? { today: vToday, cal: vCal, talk: vTalk, people: vPeople }[tab]() : vWelcome();
+  $('#tabs').innerHTML = TABS.map(t => `<button data-a="tab" data-v="${t[0]}" ${(!R || R.home) && tab === t[0] ? 'aria-current="page"' : ''}>${t[2]}${t[1]}${t[0] === 'today' && newCheers().length ? '<i></i>' : ''}</button>`).join('');
+  $('#main').innerHTML = inside && P ? vPick() : inside && R ? vReader() : inside ? { today: vToday, cal: vCal, talk: vTalk, people: vPeople }[tab]() : vWelcome();
+  document.documentElement.style.setProperty('--th', $('#top').offsetHeight + 'px'); setTimeout(reached, 0);
 }
 const inApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 const kakao = /KAKAOTALK/i.test(navigator.userAgent), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -160,24 +168,66 @@ function vWelcome() {
   <p class="creed">${VERSES[0][0]}<small>${VERSES[0][1]}</small></p>`;
 }
 const keepBox = () => `<label class="check keep"><input type="checkbox" data-c="keep" ${S.keep ? 'checked' : ''}><span>로그인 유지<small>켜면 이 폰에서 다시 로그인하지 않아도 됩니다. 내 폰에서만 켜 주세요.</small></span></label>`;
-const chLinks = d => `<div class="chs">${chapters(d).map(([b, c]) => `<button data-a="read" data-b="${b}" data-n="${c}">${BOOKS[b][1]} ${c}${unit(b)}</button>`).join('')}</div>`;
+const chLinks = d => `<div class="chs">${chapters(d).map(([b, c]) => `<button data-a="read" data-b="${b}" data-n="${c}" ${readCh(b, c) ? `class="rd" aria-label="${BOOKS[b][0]} ${c}${unit(b)} 다 읽음"` : ''}>${readCh(b, c) ? I.check : ''}${BOOKS[b][1]} ${c}${unit(b)}</button>`).join('')}</div>`;
 const readBtn = d => has(d) ? `<button class="btn ok" data-a="mark" data-d="${d}" data-on="0">${I.check}읽었습니다</button><p class="hint c">잘못 눌렀으면 한 번 더 누르면 취소됩니다.</p>`
   : `<button class="btn" data-a="mark" data-d="${d}" data-on="1">${d === today() ? '오늘 말씀 읽었어요' : '이날 말씀 읽었어요'}</button>`;
 function dayCard(d) {
   return `<p class="passage">${label(d)}</p>${chLinks(d)}<p class="hint c" style="margin-bottom:1rem">장을 누르면 말씀이 열립니다.</p>${readBtn(d)}
   <button class="btn sub" data-a="memo" data-d="${d}">${memo()[d] ? '내 묵상 메모 보기' : '묵상 메모 쓰기'}</button>`;
 }
+const krnv = (b, c) => `target="_blank" rel="noopener noreferrer" href="https://www.bskorea.or.kr/bible/korbibReadpage.php?version=GAE&amp;book=${BOOKS[b][2]}&amp;chap=${c}"`;
+/* 처음부터 끝까지 내리면 그 장을 읽은 것으로 표시 */
+function reached() {
+  if (!R || P || !$('.v')) return;
+  if (scrollY < 120 && !R.jump) R.top = true;
+  const k = R.b + '.' + R.c, end = $('#vend').getBoundingClientRect().top < innerHeight - $('#tabs').offsetHeight;
+  if (!R.top || !end || mine().ch[k]) return;
+  if (document.documentElement.scrollHeight - innerHeight < 250 && Date.now() - R.t < 4000) { setTimeout(reached, 4100); return; }
+  mine().ch[k] = 1; save(); toast(`${BOOKS[R.b][0]} ${R.c}${unit(R.b)}을 다 읽으셨습니다.`);
+}
+addEventListener('scroll', () => { if (R?.jump && Date.now() - R.t > 1500) R.jump = false; reached(); if (P) spy(); }, { passive: true });
+
+/* 본문 위치 고르기 */
+const PARTS = [['율법서', 0, 5], ['역사서', 5, 17], ['시가서', 17, 22], ['대선지서', 22, 27], ['소선지서', 27, 39], ['복음서', 39, 43], ['역사서', 43, 44], ['바울서신', 44, 57], ['일반서신', 57, 65], ['예언서', 65, 66]];
+function vPick() {
+  return `<div class="ptop"><div class="psearch"><button data-a="back" aria-label="돌아가기">${I.left}</button><input id="pq" type="search" placeholder="책 이름 찾기" aria-label="책 이름 찾기" value="${esc(P.q)}" autocomplete="off"></div>
+  <div class="pseg"><button data-a="psort" data-v="ot" aria-pressed="${P.sort === 'ot'}">구약·신약</button><button data-a="psort" data-v="ga" aria-pressed="${P.sort === 'ga'}">가나다순</button></div>
+  <div class="ptabs" ${P.sort === 'ot' && !P.q ? '' : 'hidden'}><button class="ot" data-a="pjump" data-v="0">구약</button><button class="nt" data-a="pjump" data-v="39">신약</button></div></div><div id="plist2">${pickList()}</div>`;
+}
+function pickList() {
+  const all = BOOKS.map((_, i) => i), cell = i => `<button class="pb ${i < 39 ? 'ot' : 'nt'} ${i === R.b ? 'cur' : ''}" id="pb${i}" data-a="pbook" data-b="${i}" aria-expanded="${P.b === i}"><i>${BOOKS[i][1]}</i><span>${BOOKS[i][0]}</span></button>${P.b === i ? tiles(i) : ''}`;
+  if (P.q || P.sort === 'ga') {
+    const l = all.filter(i => (BOOKS[i][0] + ' ' + BOOKS[i][1]).includes(P.q)); if (P.sort === 'ga') l.sort((a, b) => BOOKS[a][0].localeCompare(BOOKS[b][0], 'ko'));
+    return l.length ? `<div class="pgrid">${l.map(cell).join('')}</div>` : '<p class="hint c" style="padding:2rem 0">찾는 책이 없습니다.</p>';
+  }
+  return PARTS.map(([t, a, z]) => `<h2 class="ph">${t}</h2><div class="pgrid">${all.slice(a, z).map(cell).join('')}</div>`).join('');
+}
+function tiles(b) {
+  const u = unit(b);
+  if (!P.c) return `<div class="ptiles" id="ptiles"><div class="pg">${Array.from({ length: BOOKS[b][3] }, (_, k) => k + 1).map(c => `<button data-a="pch" data-n="${c}" class="${b === R.b && c === R.c ? 'on' : readCh(b, c) ? 'rd' : ''}" aria-label="${c}${u}${readCh(b, c) ? ' 다 읽음' : ''}">${c}</button>`).join('')}</div></div>`;
+  const t = book(b, ver());
+  return `<div class="ptiles" id="ptiles"><div class="pgo"><b>${BOOKS[b][0]} ${P.c}${u}</b><button data-a="pch" data-n="0">다른 ${u} 고르기</button></div><button class="btn" data-a="pgo">처음부터 읽기</button><p class="hint">절을 누르면 그 절부터 보입니다.</p>
+  ${t ? `<div class="pg">${t[P.c - 1].map((_, k) => `<button data-a="pgo" data-n="${k + 1}" aria-label="${k + 1}절">${k + 1}</button>`).join('')}</div>` : P.bad ? '<p class="hint">절 번호를 불러오지 못했습니다. 처음부터 읽기는 누를 수 있습니다.</p>' : wait()}</div>`;
+}
+function fillPick() { if (P && $('#plist2')) { $('#plist2').innerHTML = pickList(); spy(); } }
+function spy() { const n = $('#pb39'), on = n && !P.q && P.sort === 'ot' && n.getBoundingClientRect().top < innerHeight * .55; document.querySelectorAll('.ptabs button').forEach((x, i) => x.classList.toggle('on', !!i === !!on)); }
+function showTiles(el) { el?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }
+function turn(b, c, v) {
+  R = { b, c, sel: new Set(), home: R?.home, t: Date.now(), top: !v, jump: !!v }; mine().last = [b, c]; save(); render(); scrollTo(0, 0);
+  if (v) { const k = ver() + b, at = R, f = () => at === R && document.querySelector(`.v[data-n="${v}"]`)?.scrollIntoView({ block: 'center' }); TEXT[k] ? f() : Promise.resolve(asked[k]).then(f); }
+}
 function vReader() {
-  const { b, c, sel } = R, t = book(b), my = myVerses(b, c), d = dayOf(b, c), list = chapters(d), i = list.findIndex(x => x[0] === b && x[1] === c), nx = list[i + 1];
+  const { b, c, sel } = R, t = book(b, ver()), my = myVerses(b, c), d = dayOf(b, c), list = chapters(d), i = list.findIndex(x => x[0] === b && x[1] === c), nx = list[i + 1];
   const hl = {}, note = {}; [...my].sort((x, y) => !!y.text - !!x.text).forEach(p => { p.v.forEach(n => { hl[n] = p.color || 'y'; }); if (p.text) note[p.v[p.v.length - 1]] = p.id; });
   const lit = my.some(p => !p.text && p.v.some(n => sel.has(n)));
-  return `<div class="rhead"><button data-a="back" aria-label="돌아가기">${I.left}</button><h1>${BOOKS[b][0]} ${c}${unit(b)}</h1></div>
+  const at = CH.findIndex(x => x[0] === b && x[1] === c), go = (k, t) => CH[k] ? `<button class="btn sub" data-a="read" data-b="${CH[k][0]}" data-n="${CH[k][1]}">${t}</button>` : '<span></span>';
+  return `<div class="rhead">${R.home ? '' : `<button class="bk" data-a="back" aria-label="돌아가기">${I.left}</button>`}<button class="loc" data-a="place" aria-label="본문 위치 고르기, 지금 ${BOOKS[b][0]} ${c}${unit(b)}"><h1>${BOOKS[b][0]} ${c}${unit(b)}</h1>${I.down}</button><button class="ver" data-a="vers" aria-label="번역본 고르기, 지금 ${VERS[ver()][0]}">${VERS[ver()][0]}</button></div>
   <p class="hint c">${S.token ? '구절을 누르면 하이라이트를 하거나 묵상을 적을 수 있습니다.' : '로그인하면 하이라이트와 묵상을 남길 수 있습니다.'}</p>
   <section class="card verses">${t ? t[c - 1].map((x, k) => { const n = k + 1; return `<button class="v ${hl[n] ? 'hl hc-' + (HL[hl[n]] ? hl[n] : 'y') : ''}" data-a="v" data-n="${n}" aria-pressed="${sel.has(n)}"><b>${n}</b><span>${esc(x)}</span></button>${note[n] ? `<button class="pill vnote" data-a="note" data-id="${esc(note[n])}">내 묵상 보기</button>` : ''}`; }).join('')
-    : R.bad ? '<p class="c">말씀을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.</p><button class="btn sub" data-a="again">다시 불러오기</button>' : wait()}</section>
-  <div class="rend">${nx ? `<button class="btn" data-a="read" data-b="${nx[0]}" data-n="${nx[1]}">다음 ${BOOKS[nx[0]][0]} ${nx[1]}${unit(nx[0])}</button>` : readBtn(d)}
-  <a class="btn sub" target="_blank" rel="noopener noreferrer" href="https://www.bskorea.or.kr/bible/korbibReadpage.php?version=GAE&amp;book=${BOOKS[b][2]}&amp;chap=${c}">개역개정으로 보기</a>
-  <p class="hint c">본문: 성경전서 개역한글판 (대한성서공회)</p></div>
+    : R.bad ? '<p class="c">말씀을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.</p><button class="btn sub" data-a="again">다시 불러오기</button>' : wait()}<i id="vend"></i></section>
+  <div class="rend">${R.home ? `<div class="two">${go(at - 1, '이전 장')}${go(at + 1, '다음 장')}</div>${!nx && d <= today() ? readBtn(d) : ''}` : nx ? `<button class="btn" data-a="read" data-b="${nx[0]}" data-n="${nx[1]}">다음 ${BOOKS[nx[0]][0]} ${nx[1]}${unit(nx[0])}</button>` : readBtn(d)}
+  <a class="btn sub" ${krnv(b, c)}>개역개정으로 보기</a>
+  <p class="hint c">${VERS[ver()][2]}</p></div>
   ${sel.size ? `<div class="vbar" role="group" aria-label="고른 구절"><p><b>${spans([...sel].sort((x, y) => x - y))}절</b><button data-a="unmark" ${lit ? '' : 'disabled'}>지우기</button><button data-a="vclear">선택 취소</button></p><div class="bs"><div class="pal">${Object.entries(HL).map(([k, t]) => `<button class="hc-${k}" data-a="mark1" data-k="${k}" aria-label="${t} 하이라이트"><i></i>${t}</button>`).join('')}</div><button class="memo" data-a="vmemo">묵상 쓰기</button></div></div>` : ''}`;
 }
 function vToday() {
@@ -278,7 +328,11 @@ const shareUrl = () => location.origin + location.pathname + (S.code ? '#c=' + e
 const CHEERS = ['함께 읽어서 힘이 됩니다.', '오늘도 말씀으로 승리하세요.', '기도로 응원합니다.', '천천히 함께 가요.'];
 
 const A = {
-  close, tab: e => { leaveReader(); mode = 'post'; tab = e.v; day = today(); render(); scrollTo(0, 0); if (tab !== 'cal') sync(); },
+  close, tab: e => {
+    leaveReader(); mode = 'post'; tab = e.v; day = today();
+    if (tab === 'bible') { const [b, c] = mine().last || chapters(day)[0]; R = { home: true }; turn(b, c); } else { render(); scrollTo(0, 0); }
+    if (tab !== 'cal') sync();
+  },
   day: e => { day = e.v === '0' ? today() : Math.max(0, Math.min(N - 1, day + +e.v)); render(); },
   month: e => { month = Math.max(0, Math.min(11, month + +e.v)); render(); },
   open: e => open(dateText(+e.d), dayCard(+e.d)),
@@ -290,11 +344,15 @@ const A = {
   guest: () => { S.guest = true; save(); render(); },
   back: () => history.back(),
   again: () => { R.bad = false; render(); },
-  read: e => {
-    const b = +e.b, c = +e.n; close(); if (!R) { backY = scrollY; history.pushState({ r: 1 }, ''); }
-    R = { b, c, sel: new Set() }; render(); scrollTo(0, 0);
-    if (e.v) Promise.resolve(asked[b]).then(() => document.querySelector(`.v[data-n="${+e.v}"]`)?.scrollIntoView({ block: 'center' }));
-  },
+  read: e => { close(); if (!R) { backY = scrollY; history.pushState({ r: 1 }, ''); } turn(+e.b, +e.n, +e.v || 0); },
+  place: () => { R.y = scrollY; R.jump = true; P = { b: R.b, c: 0, sort: 'ot', q: '' }; history.pushState({ p: 1 }, ''); render(); $('#pb' + R.b).scrollIntoView({ block: 'center' }); spy(); },
+  psort: e => { P.sort = e.v; P.q = ''; render(); scrollTo(0, 0); spy(); },
+  pjump: e => showTiles($(e.v === '0' ? '.ph' : '#pb39')),
+  pbook: e => { const b = +e.b; P.b = P.b === b ? -1 : b; P.c = 0; P.bad = false; fillPick(); if (P.b === b) showTiles($('#pb' + b)); },
+  pch: e => { P.c = +e.n; P.bad = false; fillPick(); showTiles($('#pb' + P.b)); },
+  pgo: e => { const { b, c } = P; P = null; history.back(); turn(b, c, +e.n || 0); },
+  vers: () => open('번역본', Object.entries(VERS).map(([k, v]) => `<button class="btn ${k === ver() ? '' : 'sub'}" data-a="verGo" data-k="${k}" aria-pressed="${k === ver()}">${k === 'kjv' ? 'KJV (영어)' : v[0]}</button>`).join('') + `<a class="btn sub" ${krnv(R.b, R.c)}>개역개정</a><p class="hint" style="margin-top:.8rem">개역개정은 저작권이 있어 대한성서공회 홈페이지에서 열립니다.</p>`),
+  verGo: e => { const y = scrollY; S.ver = e.k; R.bad = false; save(); close(); render(); scrollTo(0, y); },
   v: e => {
     if (!S.token) return toast('로그인하면 하이라이트와 묵상을 남길 수 있습니다.');
     const n = +e.n; if (!R.sel.delete(n)) { if (R.sel.size >= 30) return toast('한 번에 30절까지 고를 수 있습니다.'); R.sel.add(n); } render();
@@ -385,8 +443,12 @@ const A = {
 };
 function keepMemo(d, t) { const m = S.memos[who()] ||= {}; t.trim() ? m[d] = t : delete m[d]; save(); render(); }
 let backY = 0;
-function leaveReader() { if (R) { R = null; if (history.state?.r) history.back(); } }
-addEventListener('popstate', () => { if (R && !history.state?.r) { R = null; close(); render(); scrollTo(0, backY); } });
+function leaveReader() { const n = (P ? 1 : 0) + (R && !R.home ? 1 : 0); P = R = null; if (n) history.go(-n); }
+addEventListener('popstate', () => {
+  const s = history.state || {};
+  if (P && !s.p) { P = null; close(); render(); scrollTo(0, R?.y || 0); }
+  else if (R && !R.home && !s.r && !s.p) { R = null; close(); if (tab === 'bible') return A.tab({ v: 'bible' }); render(); scrollTo(0, backY); }
+});
 const PRIVACY = `<ul><li><b>모으는 것</b> 이름, 구역이나 부서, 비밀번호(원래 숫자를 알아볼 수 없게 바꾼 값), 읽기 기록, 나눔과 격려 글, 하이라이트와 묵상</li><li><b>쓰는 곳</b> 세계로교회 성도가 함께 성경을 읽고 격려하는 데에만 씁니다.</li><li><b>보는 사람</b> 이름, 구역, 진도, 나눔, 하이라이트와 구절 묵상은 가입한 성도가 봅니다. 격려는 받은 분의 화면에만 나옵니다. 관리자는 운영에 필요할 때 저장된 기록을 볼 수 있습니다.</li><li><b>보관</b> 교회 관리자의 구글 시트(구글 서버, 해외일 수 있음)에 탈퇴할 때까지 보관합니다. 탈퇴하면 지웁니다.</li><li>동의하지 않으셔도 되며, 그때는 '혼자 먼저 써 보기'로 읽기 체크만 하실 수 있습니다. 만 14세 미만은 보호자가 함께 가입해 주세요.</li></ul>`;
 let sending = 0;
 async function verseSend(action, text, msg, color = 'y') {
@@ -443,13 +505,14 @@ document.addEventListener('submit', async e => {
   b.disabled = true; b.textContent = '잠시만 기다려 주세요';
   await F[f](Object.fromEntries(new FormData(e.target))); b.disabled = false; b.textContent = t;
 });
-document.addEventListener('input', e => { if (e.target.id === 'find') { find = e.target.value.trim(); $('#plist').innerHTML = people(); } });
+document.addEventListener('input', e => { if (e.target.id === 'pq') { P.q = e.target.value.trim(); P.b = -1; P.c = 0; $('.ptabs').hidden = !!P.q || P.sort !== 'ot'; fillPick(); } if (e.target.id === 'find') { find = e.target.value.trim(); $('#plist').innerHTML = people(); } });
 
 let lastDay = today();
 function wake() { if (document.hidden) { if (Object.keys(S.q).length) sync(); return; } if (today() !== lastDay) { if (day === lastDay) day = today(); lastDay = today(); render(); } sync(); }
 document.addEventListener('visibilitychange', wake); addEventListener('online', () => sync());
 setInterval(() => { if (!document.hidden && !dlg.open && document.activeElement?.id !== 'find') wake(); }, 60000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
-if (history.state?.r) history.replaceState(null, '');
+history.scrollRestoration = 'manual';
+if (history.state) history.replaceState(null, '');
 render(); sync();
 setTimeout(() => [0, 1].forEach(k => today() + k < N && chapters(today() + k).forEach(([b]) => book(b))), 1500);
