@@ -178,7 +178,7 @@ function vReader() {
   <div class="rend">${nx ? `<button class="btn" data-a="read" data-b="${nx[0]}" data-n="${nx[1]}">다음 ${BOOKS[nx[0]][0]} ${nx[1]}${unit(nx[0])}</button>` : readBtn(d)}
   <a class="btn sub" target="_blank" rel="noopener noreferrer" href="https://www.bskorea.or.kr/bible/korbibReadpage.php?version=GAE&amp;book=${BOOKS[b][2]}&amp;chap=${c}">개역개정으로 보기</a>
   <p class="hint c">본문: 성경전서 개역한글판 (대한성서공회)</p></div>
-  ${sel.size ? `<div class="vbar" role="group" aria-label="고른 구절"><p>${spans([...sel].sort((x, y) => x - y))}절을 골랐습니다 <button data-a="vclear">취소</button></p><div class="pal">${Object.entries(HL).map(([k, t]) => `<button class="hc-${k}" data-a="mark1" data-k="${k}" aria-label="${t} 하이라이트"><i></i>${t}</button>`).join('')}</div><div class="bs">${lit ? '<button class="btn sub" data-a="unmark">하이라이트 지우기</button>' : ''}<button class="btn" data-a="vmemo">묵상 쓰기</button></div></div>` : ''}`;
+  ${sel.size ? `<div class="vbar" role="group" aria-label="고른 구절"><p><b>${spans([...sel].sort((x, y) => x - y))}절</b><button data-a="unmark" ${lit ? '' : 'disabled'}>지우기</button><button data-a="vclear">선택 취소</button></p><div class="bs"><div class="pal">${Object.entries(HL).map(([k, t]) => `<button class="hc-${k}" data-a="mark1" data-k="${k}" aria-label="${t} 하이라이트"><i></i>${t}</button>`).join('')}</div><button class="memo" data-a="vmemo">묵상 쓰기</button></div></div>` : ''}`;
 }
 function vToday() {
   const t = today(), n = count(), m = missed().length, D = S.data, v = VERSES[day % 3], nc = newCheers();
