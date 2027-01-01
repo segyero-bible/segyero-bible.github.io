@@ -366,8 +366,8 @@ const A = {
       X[k] = [...r[k].filter(p => !has.has(p.id)), ...X[k]]; X[v ? 'vfrom' : 'pfrom'] = r.from; render(); $('#toast').classList.remove('on');
     } catch (x) { toast(x.message); } finally { A.older.on = false; }
   },
-  mark1: e => verseSend('mark', '', '하이라이트했습니다. 구절 나눔에서도 볼 수 있습니다.', e.k).catch(() => { }),
-  unmark: () => verseSend('unmark', '', '하이라이트를 지웠습니다.').catch(() => { }),
+  mark1: e => verseSend('mark', '', '', e.k).catch(() => { }),
+  unmark: () => verseSend('unmark', '', '').catch(() => { }),
   vmemo: () => { const v = [...R.sel].sort((a, b) => a - b); open('구절 묵상', `<p class="tag">${ref({ b: R.b, c: R.c, v })}</p>` + form('verse', `<textarea name="text" aria-label="묵상" required maxlength="1000" placeholder="이 말씀에서 받은 은혜를 적어 보세요"></textarea><p class="hint">저장하면 구절 나눔에 올라가고, 가입한 성도가 함께 봅니다. 혼자 볼 메모는 읽기 화면의 묵상 메모에 적어 주세요.</p>`, '저장하기')); },
   note: e => { const p = S.data.my.find(x => x.id === e.id); if (p) open(ref(p), `<p class="full">${esc(p.text)}</p><button class="btn sub red" data-a="del" data-id="${esc(p.id)}" data-w="1">묵상 지우기</button>`); },
   verses: () => { mode = 'verse'; render(); },
@@ -458,7 +458,7 @@ async function verseSend(action, text, msg, color = 'y') {
   if (!text) { D.verses = off(D.verses); D.my = off(D.my); }
   if (action === 'mark') { const p = { id: 'new' + Date.now(), k: 1e9, at: new Date().toISOString(), name: D.me.name, mine: true, b, c, v, text, color, r: zero }; D.verses = [...D.verses, p]; D.my = [...D.my, p]; }
   R.sel.clear(); render(); sending++;
-  try { const r = await api(action, { b, c, v, text, color }); if (sending === 1) take(r); toast(msg); }
+  try { const r = await api(action, { b, c, v, text, color }); if (sending === 1) take(r); if (msg) toast(msg); }
   catch (e) { if (S.data === D) [D.verses, D.my] = was; toast(e.message); throw e; }
   finally { sending--; render(); }
 }
