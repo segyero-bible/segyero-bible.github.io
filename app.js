@@ -1,0 +1,308 @@
+'use strict';
+const N = 365, KEY = 'segyero-bible-2027', WD = '일월화수목금토';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const svg = p => `<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
+const I = {
+  book: svg('<path d="M12 6c-2-1.5-5-2-9-2v14c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14"/>'),
+  cal: svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
+  talk: svg('<path d="M4 4h16v12H10l-5 4v-4H4z"/>'),
+  people: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-4 3-6 6.500-6s6.500 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2.300.8 3.500 2.700 3.500 5.500"/>'),
+  left: svg('<path d="M15 5l-7 7 7 7"/>'), right: svg('<path d="M9 5l7 7-7 7"/>'),
+  check: svg('<path d="M4 12.500l5.500 5.500L20 6.500"/>'), x: svg('<path d="M5 5l14 14M19 5L5 19"/>')
+};
+
+/* ---------- 저장 ---------- */
+let S = { reads: {}, q: {}, memo: {}, token: '', data: null, guest: false, size: 0, code: '', seen: '' };
+try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('이 폰에 저장할 수 없습니다. 비공개 창인지 확인해 주세요.'); } };
+const hc = location.hash.match(/c=([^&]+)/);
+if (hc) { S.code = decodeURIComponent(hc[1]); save(); history.replaceState(null, '', location.pathname); }
+
+/* ---------- 읽기표 ---------- */
+const CH = []; BOOKS.forEach((b, i) => { for (let c = 1; c <= b[3]; c++) CH.push([i, c]); });
+const START = []; DAYS.reduce((a, n, i) => (START[i] = a, a + n), 0);
+const chapters = d => CH.slice(START[d], START[d] + DAYS[d]);
+function groups(d) {
+  const g = []; chapters(d).forEach(([b, c]) => { const l = g[g.length - 1]; l && l[0] === b ? l[2] = c : g.push([b, c, c]); }); return g;
+}
+const range = (a, b) => a === b ? a : a + '–' + b;
+const unit = b => BOOKS[b][2] === 'psa' ? '편' : '장';
+const label = d => groups(d).map(([b, x, y]) => `${BOOKS[b][0]} ${range(x, y)}${unit(b)}`).join(', ');
+const short = d => groups(d).map(([b, x, y]) => BOOKS[b][1] + range(x, y)).join(' ');
+const dateOf = d => new Date(2027, 0, 1 + d);
+const dateText = d => { const t = dateOf(d); return `${t.getMonth() + 1}월 ${t.getDate()}일 ${WD[t.getDay()]}요일`; };
+function today() {
+  const t = new Date(), d = Math.round((Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) - Date.UTC(2027, 0, 1)) / 864e5);
+  return Math.max(0, Math.min(N - 1, d));
+}
+const has = d => !!S.reads[d];
+const count = () => Object.keys(S.reads).length;
+const missed = () => { const r = []; for (let i = 0; i < today(); i++) if (!has(i)) r.push(i); return r; };
+function streak() { let d = today(), n = 0; if (!has(d)) d--; while (d >= 0 && has(d)) { n++; d--; } return n; }
+const pct = n => n >= N ? 100 : Math.floor(n / N * 100);
+
+/* ---------- 서버 ---------- */
+async function api(action, body = {}) {
+  let r;
+  try { r = await (await fetch(API, { method: 'POST', body: JSON.stringify({ action, token: S.token, ...body }) })).json(); }
+  catch (e) { throw new Error('인터넷 연결을 확인해 주세요.'); }
+  if (r.error) { if (r.logout && S.token) { S.token = ''; S.data = null; save(); render(); } throw new Error(r.error); }
+  return r;
+}
+function take(r) {
+  if (r.token) { S.token = r.token; delete r.token; }
+  if (!r.me) return;
+  S.reads = {}; for (let i = 0; i < N; i++) if (r.me.reads[i] === '1') S.reads[i] = 1;
+  for (const d in S.q) S.q[d] ? S.reads[d] = 1 : delete S.reads[d];
+  S.data = r; S.guest = false; if (r.code) S.code = r.code; save();
+}
+let busy = false, again = false;
+async function sync(quiet = true) {
+  if (!API || !S.token) return;
+  if (busy) { again = true; return; }
+  busy = true;
+  const sent = { ...S.q }, tk = S.token;
+  try {
+    const r = Object.keys(sent).length ? await api('read', { ops: sent, full: 1 }) : await api('sync');
+    if (tk === S.token) { for (const d in sent) if (S.q[d] === sent[d]) delete S.q[d]; take(r); render(); }
+  } catch (e) { if (!quiet) toast(e.message); }
+  busy = false;
+  if (again) { again = false; sync(); }
+}
+let timer;
+function mark(d, on) {
+  on ? S.reads[d] = 1 : delete S.reads[d];
+  if (S.token) { S.q[d] = on ? 1 : 0; clearTimeout(timer); timer = setTimeout(sync, 900); }
+  save(); render();
+  if (on) toast(count() === N ? '2027년 1년 1독을 마치셨습니다. 축하드립니다.' : d === today() ? '오늘 말씀을 읽으셨습니다.' : `${dateText(d)} 말씀을 체크했습니다.`);
+}
+
+/* ---------- 화면 ---------- */
+let tab = 'today', day = today(), month = new Date().getFullYear() === 2027 ? new Date().getMonth() : 0, find = '';
+const TABS = [['today', '오늘', I.book], ['cal', '달력', I.cal], ['talk', '나눔', I.talk], ['people', '성도', I.people]];
+const VERSES = [
+  ['주의 말씀은 내 발에 등이요 내 길에 빛이니이다', '시편 119:105'],
+  ['서로 돌아보아 사랑과 선행을 격려하며', '히브리서 10:24'],
+  ['모든 성경은 하나님의 감동으로 된 것으로', '디모데후서 3:16']];
+
+const newCheers = () => (S.data?.cheers || []).filter(c => c.at > S.seen);
+function render() {
+  document.documentElement.dataset.size = S.size;
+  const inside = S.token || S.guest;
+  $('#top').innerHTML = `<div><img src="emblem.png" alt=""><b>2027 성경읽기<small>세계로교회</small></b>${inside ? `<button class="me" data-a="me">${esc(S.data?.me.name || '내 설정')}</button>` : ''}</div>`;
+  $('#tabs').hidden = !inside; $('#tabs').style.display = inside ? '' : 'none';
+  $('#tabs').innerHTML = TABS.map(t => `<button data-a="tab" data-v="${t[0]}" ${tab === t[0] ? 'aria-current="page"' : ''}>${t[2]}${t[1]}${t[0] === 'today' && newCheers().length ? '<i></i>' : ''}</button>`).join('');
+  $('#main').innerHTML = inside ? { today: vToday, cal: vCal, talk: vTalk, people: vPeople }[tab]() : vWelcome();
+}
+const inApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const kakao = /KAKAOTALK/i.test(navigator.userAgent), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function vWelcome() {
+  return `<div class="welcome"><img src="emblem.png" alt="세계로교회"><h1>2027년 1년 1독</h1><p>하루 몇 장씩, 성도가 함께 읽습니다.</p></div>
+  ${API ? `<button class="btn" data-a="join">처음 시작하기</button><button class="btn sub" data-a="login">이미 등록했습니다</button>
+  <p class="hint c" style="margin-top:1.4rem">등록하지 않고 체크만 해 볼 수도 있습니다.</p><button class="btn sub" data-a="guest">혼자 먼저 써 보기</button>`
+    : '<button class="btn" data-a="guest">시작하기</button>'}
+  <p class="creed">${VERSES[0][0]}<small>${VERSES[0][1]}</small></p>`;
+}
+const chLinks = d => `<div class="chs">${chapters(d).map(([b, c]) => `<a target="_blank" rel="noopener noreferrer" href="https://www.bskorea.or.kr/bible/korbibReadpage.php?version=GAE&amp;book=${BOOKS[b][2]}&amp;chap=${c}">${BOOKS[b][1]} ${c}${unit(b)}</a>`).join('')}</div>`;
+const readBtn = d => has(d) ? `<button class="btn ok" data-a="mark" data-d="${d}" data-on="0">${I.check}읽었습니다</button><p class="hint c">잘못 눌렀으면 한 번 더 누르면 취소됩니다.</p>`
+  : `<button class="btn" data-a="mark" data-d="${d}" data-on="1">${d === today() ? '오늘 말씀 읽었어요' : '이날 말씀 읽었어요'}</button>`;
+function dayCard(d) {
+  return `<p class="passage">${label(d)}</p>${chLinks(d)}<p class="hint c" style="margin-bottom:1rem">장을 누르면 개역개정 본문이 열립니다.</p>${readBtn(d)}
+  <button class="btn sub" data-a="memo" data-d="${d}">${S.memo[d] ? '내 묵상 메모 보기' : '묵상 메모 쓰기'}</button>`;
+}
+function vToday() {
+  const t = today(), n = count(), m = missed().length, D = S.data, v = VERSES[day % 3], nc = newCheers();
+  return `${D?.notice ? `<div class="card notice"><b>공지</b>${esc(D.notice)}</div>` : ''}
+  ${nc.length ? `<div class="card" style="margin-bottom:.7rem"><b>새로 받은 격려 ${nc.length}개</b>${nc.slice(-3).reverse().map(c => `<div class="row"><div>${esc(c.text)}<small>${esc(c.name)} 성도 · ${ago(c.at)}</small></div></div>`).join('')}<button class="btn sub" data-a="seen">확인했습니다</button></div>` : ''}
+  <section class="card"><div class="daynav"><button data-a="day" data-v="-1" aria-label="전날" ${day ? '' : 'disabled'}>${I.left}</button>
+  <div>${dateText(day)}<small>${day === t ? '오늘의 말씀' : day < t ? '지난 말씀' : '앞으로 읽을 말씀'} · ${day + 1}일째</small></div>
+  <button data-a="day" data-v="1" aria-label="다음 날" ${day < N - 1 ? '' : 'disabled'}>${I.right}</button></div>
+  ${dayCard(day)}${day !== t ? '<button class="btn sub" data-a="day" data-v="0">오늘로 돌아가기</button>' : ''}</section>
+  ${D?.todayCount ? `<p class="c" style="margin:1rem 0">오늘 성도 <b>${D.todayCount}명</b>이 함께 읽었습니다.</p>` : ''}
+  <h2>나의 1년 1독</h2><section class="card"><div class="prog"><b>${pct(n)}%</b><span class="hint">365일 중 ${n}일</span></div>
+  <div class="bar"><i style="width:${n / N * 100}%"></i></div>
+  <div class="stats"><div><b>${n}일</b>읽은 날</div><div><b>${streak()}일</b>연속 읽기</div><button class="${m ? 'late' : ''}" data-a="missed"><b>${m}일</b><span>밀린 말씀</span></button></div></section>
+  ${inApp() ? '' : '<button class="btn sub" style="margin-top:.8rem" data-a="install">홈 화면에 아이콘 만들기</button>'}
+  <p class="creed">${v[0]}<small>${v[1]}</small></p>`;
+}
+function vCal() {
+  const t = today(), first = new Date(2027, month, 1), len = new Date(2027, month + 1, 0).getDate();
+  const base = Math.round((Date.UTC(2027, month, 1) - Date.UTC(2027, 0, 1)) / 864e5);
+  let c = '', done = 0;
+  for (let i = 0; i < first.getDay(); i++) c += '<i></i>';
+  for (let i = 0; i < len; i++) {
+    const d = base + i; if (has(d)) done++;
+    c += `<button data-a="open" data-d="${d}" class="${has(d) ? 'on' : d < t ? 'miss' : ''} ${d === t ? 'now' : ''}" aria-label="${dateText(d)} ${label(d)} ${has(d) ? '읽음' : '안 읽음'}">${i + 1}<small>${short(d).split(' ')[0]}</small></button>`;
+  }
+  const got = {}, k = {}; for (const d in S.reads) chapters(+d).forEach(([b]) => got[b] = (got[b] || 0) + 1);
+  const bk = (a, z) => `<div class="books">${BOOKS.slice(a, z).map((b, i) => { const g = got[a + i] || 0; return `<div class="${g === b[3] ? 'full' : ''}">${b[1]}<small>${g}/${b[3]}</small></div>`; }).join('')}</div>`;
+  return `<div class="card"><div class="daynav"><button data-a="month" data-v="-1" aria-label="이전 달" ${month ? '' : 'disabled'}>${I.left}</button><div><b>2027년 ${month + 1}월</b><small>${len}일 중 ${done}일 읽음</small></div><button data-a="month" data-v="1" aria-label="다음 달" ${month < 11 ? '' : 'disabled'}>${I.right}</button></div>
+  <div class="cal">${[...WD].map(w => `<span>${w}</span>`).join('')}${c}</div>
+  <div class="legend"><span><i style="background:#DDEDDF"></i>읽음</span><span><i style="border:2px solid var(--navy)"></i>오늘</span><span style="color:var(--late)">붉은 숫자는 밀린 날</span></div></div>
+  <h2>구약 39권</h2>${bk(0, 39)}<h2>신약 27권</h2>${bk(39, 66)}`;
+}
+const gate = what => `<div class="card"><p>${API ? `등록하시면 ${what}` : '성도 나눔 기능은 준비 중입니다. 말씀 체크는 지금부터 쓰실 수 있고, 기록은 나중에 그대로 이어집니다.'}</p>
+  ${API ? '<button class="btn" style="margin-top:1rem" data-a="join">등록하기</button><button class="btn sub" data-a="login">이미 등록했습니다</button><p class="hint">지금까지 체크한 기록은 그대로 이어집니다.</p>' : ''}</div>`;
+const wait = () => '<p class="c hint" style="padding:2rem 0">불러오는 중입니다.</p>';
+const KN = { amen: '아멘', thanks: '감사해요', cheer: '응원해요' };
+function vTalk() {
+  if (!S.token) return gate('받은 은혜를 나누고 서로 응원할 수 있습니다.');
+  const D = S.data; if (!D) return wait();
+  const post = p => `<article class="post"><header><b>${esc(p.name)}</b>${p.day != null ? `<span class="tag">${label(p.day)}</span>` : ''}<small>${ago(p.at)}</small></header><p>${esc(p.text)}</p>
+  <div class="acts">${Object.keys(KN).filter(k => !p.re || k === 'amen').map(k => `<button data-a="react" data-id="${p.id}" data-k="${k}" aria-pressed="${!!p.r[k][1]}">${KN[k]}${p.r[k][0] ? ' ' + p.r[k][0] : ''}</button>`).join('')}
+  ${p.re ? '' : `<button class="plain" data-a="write" data-re="${p.id}">답글</button>`}${p.mine || D.me.admin ? `<button class="plain" data-a="del" data-id="${p.id}">삭제</button>` : ''}</div></article>`;
+  const tops = D.posts.filter(p => !p.re).reverse();
+  return `${D.notice ? `<div class="card notice"><b>공지</b>${esc(D.notice)}</div>` : ''}<button class="btn" data-a="write">받은 은혜 나누기</button><div style="height:.9rem"></div>
+  ${tops.map(p => { const r = D.posts.filter(x => x.re === p.id); return `<div class="card">${post(p)}${r.length ? `<div class="replies">${r.map(post).join('')}</div>` : ''}</div>`; }).join('') || '<p class="c hint" style="padding:1.5rem 0">아직 올라온 나눔이 없습니다. 첫 나눔을 적어 주세요.</p>'}`;
+}
+function vPeople() {
+  if (!S.token) return gate('함께 읽는 성도를 보고 격려를 보낼 수 있습니다.');
+  const D = S.data; if (!D) return wait();
+  return `<section class="card"><div class="stats" style="margin:0"><div><b>${D.members.length}명</b>함께하는 성도</div><div><b>${D.todayCount}명</b>오늘 읽음</div><div><b>${D.total}일</b>함께 읽은 날</div></div></section>
+  <button class="btn sub" style="margin-top:.7rem" data-a="share">성도 초대하기</button>
+  <h2>받은 격려</h2><div class="card list">${[...D.cheers].reverse().slice(0, 5).map(c => `<div class="row"><div>${esc(c.text)}<small>${esc(c.name)} 성도 · ${ago(c.at)}</small></div>${c.from ? `<button class="pill" data-a="cheer" data-id="${c.from}">답하기</button>` : ''}</div>`).join('') || '<p class="hint" style="padding:.8rem 0">아직 받은 격려가 없습니다. 먼저 한 분께 보내 보세요.</p>'}</div>
+  <h2>함께 읽는 성도</h2><input id="find" type="search" placeholder="이름 찾기" aria-label="이름 찾기" value="${esc(find)}" style="margin:0 0 .7rem"><div class="card list" id="plist">${people()}</div>`;
+}
+function people() {
+  const D = S.data;
+  return D.members.filter(m => (m.name + m.group).includes(find)).sort((a, b) => (b.id === D.me.id) - (a.id === D.me.id) || a.name.localeCompare(b.name, 'ko')).map(m =>
+    `<div class="row"><div><b>${esc(m.name)}</b>${m.group ? ` <span class="hint">${esc(m.group)}</span>` : ''}<small>${m.n == null ? '진도 비공개' : `${pct(m.n)}% · ${m.n}일 읽음${m.today ? ' · 오늘 읽음' : ''}`}</small></div>
+    ${m.id === D.me.id ? '<span class="hint">나</span>' : `<button class="pill" data-a="cheer" data-id="${m.id}">격려</button>`}${D.me.admin && m.id !== D.me.id ? `<button class="pill" data-a="manage" data-id="${m.id}">관리</button>` : ''}</div>`).join('') || '<p class="hint" style="padding:.8rem 0">찾는 이름이 없습니다.</p>';
+}
+function ago(iso) {
+  const t = new Date(iso), s = (Date.now() - t) / 1000;
+  return s < 60 ? '방금' : s < 3600 ? Math.floor(s / 60) + '분 전' : s < 86400 ? Math.floor(s / 3600) + '시간 전' : `${t.getMonth() + 1}월 ${t.getDate()}일`;
+}
+
+/* ---------- 창 ---------- */
+const dlg = $('#sheet');
+function open(title, html) {
+  dlg.innerHTML = `<div><div class="sh"><h2>${title}</h2><button class="x" data-a="close" aria-label="닫기">${I.x}</button></div>${html}</div>`;
+  if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
+}
+const close = () => dlg.open && dlg.close();
+let tt; function toast(m) { const e = $('#toast'); (dlg.open ? dlg : document.body).append(e); e.textContent = m; e.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('on'), 2800); }
+dlg.addEventListener('close', () => document.body.append($('#toast')));
+dlg.addEventListener('click', e => { if (e.target === dlg) close(); });
+const form = (id, body, btn) => `<form data-f="${id}">${body}<p class="err" role="alert"></p><button class="btn">${btn}</button></form>`;
+const pinIn = (n, l, ac) => `<label>${l}<input name="${n}" type="password" inputmode="numeric" pattern="[0-9]{4,12}" title="숫자 4자리 이상" autocomplete="${ac}" required maxlength="12"></label>`;
+const confirmBox = (t, msg, a, attrs, btn) => open(t, `<p style="margin-bottom:1rem">${msg}</p><button class="btn sub red" data-a="${a}" ${attrs}>${btn}</button><button class="btn sub" data-a="close">그만두기</button>`);
+
+let prompt0 = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt0 = e; });
+addEventListener('appinstalled', () => { prompt0 = null; toast('아이콘을 만들었습니다.'); });
+const shareUrl = () => location.origin + location.pathname + (S.code ? '#c=' + encodeURIComponent(S.code) : '');
+const CHEERS = ['함께 읽어서 힘이 됩니다.', '오늘도 말씀으로 승리하세요.', '기도로 응원합니다.', '천천히 함께 가요.'];
+
+const A = {
+  close, tab: e => { tab = e.v; day = today(); render(); scrollTo(0, 0); if (tab !== 'cal') sync(); },
+  day: e => { day = e.v === '0' ? today() : Math.max(0, Math.min(N - 1, day + +e.v)); render(); },
+  month: e => { month = Math.max(0, Math.min(11, month + +e.v)); render(); },
+  open: e => open(dateText(+e.d), dayCard(+e.d)),
+  mark: e => { const d = +e.d; mark(d, e.on === '1'); if (dlg.open) e.list ? A.missed() : A.open({ d }); },
+  missed: () => {
+    const m = missed();
+    open('밀린 말씀', m.length ? `<p class="hint">하루치씩 천천히 따라오시면 됩니다. 날짜를 누르면 본문이 나옵니다.</p>${m.map(d => `<div class="row"><div><button data-a="open" data-d="${d}" style="text-align:left"><b>${label(d)}</b><small>${dateText(d)}</small></button></div><button class="pill" data-a="mark" data-d="${d}" data-on="1" data-list="1">읽었어요</button></div>`).join('')}` : '<p>밀린 말씀이 없습니다.</p>');
+  },
+  guest: () => { S.guest = true; save(); render(); },
+  join: () => open('처음 시작하기', form('join', `<label>이름<input name="name" required minlength="2" maxlength="20" autocomplete="name" placeholder="홍길동"></label>
+    <label>구역이나 부서 <small>(안 적어도 됩니다)</small><input name="group" maxlength="20"></label>${pinIn('pin', '비밀번호 <small>(숫자 4자리 이상)</small>', 'new-password')}
+    ${S.code ? '' : '<label>참여 코드 <small>(교회에서 받은 숫자)</small><input name="code" required inputmode="numeric" maxlength="20"></label>'}
+    <p class="hint" style="margin-top:1rem">이름, 구역, 읽은 진도는 등록한 성도에게 보입니다. 진도는 설정에서 숨길 수 있습니다.</p>`, '등록하고 시작하기')),
+  login: () => open('로그인', form('login', `<label>이름<input name="name" required maxlength="20" autocomplete="username"></label>${pinIn('pin', '비밀번호', 'current-password')}`, '로그인') + '<p class="hint" style="margin-top:1rem">비밀번호를 잊으셨으면 교회 관리자에게 말씀해 주세요. 새로 정해 드립니다.</p>'),
+  seen: () => { S.seen = S.data.cheers.reduce((a, c) => c.at > a ? c.at : a, S.seen); save(); render(); },
+  memo: e => open('묵상 메모', `<p class="tag">${dateText(+e.d)} · ${label(+e.d)}</p>` + form('memo', `<input type="hidden" name="d" value="${e.d}"><textarea name="text" aria-label="묵상 메모" maxlength="5000" placeholder="마음에 남은 말씀을 적어 보세요">${esc(S.memo[e.d])}</textarea><p class="hint" style="margin-top:.4rem">메모는 이 폰에만 저장되고 다른 사람에게 보이지 않습니다.</p>`, '저장하기') + (S.token ? `<button class="btn sub" data-a="memoShare" data-d="${e.d}">나눔에 올리기</button>` : '')),
+  memoShare: e => { const t = dlg.querySelector('textarea').value; keepMemo(e.d, t); A.write({ d: e.d, t }); },
+  write: e => {
+    const re = e.re && S.data.posts.find(p => p.id === e.re), d = e.d != null ? +e.d : today();
+    open(re ? '답글 쓰기' : '받은 은혜 나누기', (re ? `<p class="hint">${esc(re.name)} 성도의 글: ${esc(re.text.slice(0, 60))}</p>` : '') + form('post', `<input type="hidden" name="re" value="${esc(e.re || '')}">
+    ${re ? '' : `<input type="hidden" name="d" value="${d}"><p class="tag">${label(d)}</p>`}<textarea name="text" aria-label="내용" required maxlength="1000" placeholder="${re ? '따뜻한 한마디를 남겨 주세요' : '오늘 마음에 남은 말씀을 나눠 주세요'}">${esc(e.t)}</textarea>`, '올리기'));
+  },
+  react: async e => {
+    const p = S.data.posts.find(x => x.id === e.id), r = p.r[e.k], on = r[1] ? 0 : 1;
+    r[1] = on; r[0] += on ? 1 : -1; render();
+    try { await api('react', { id: e.id, kind: e.k, on }); save(); } catch (x) { r[1] = on ? 0 : 1; r[0] += on ? -1 : 1; render(); toast(x.message); }
+  },
+  del: e => confirmBox('나눔 삭제', '이 글을 지울까요? 지우면 앱에서 다시 볼 수 없습니다.', 'delOk', `data-id="${e.id}"`, '지우기'),
+  delOk: e => run('remove', { id: e.id }, '글을 지웠습니다.'),
+  cheer: e => {
+    const m = S.data.members.find(x => x.id === e.id); if (!m) return;
+    open(`${esc(m.name)} 성도에게`, CHEERS.map(c => `<button class="btn sub" data-a="cheerGo" data-id="${m.id}" data-t="${c}">${c}</button>`).join('') +
+      form('cheer', `<input type="hidden" name="to" value="${m.id}"><label>직접 쓰기<input name="text" required maxlength="200"></label>`, '보내기'));
+  },
+  cheerGo: e => run('cheer', { to: e.id, text: e.t }, '격려를 보냈습니다.'),
+  manage: e => {
+    const m = S.data.members.find(x => x.id === e.id);
+    open(`${esc(m.name)} 성도 관리`, form('reset', `<input type="hidden" name="id" value="${m.id}">${pinIn('pin', '새 비밀번호', 'off')}`, '비밀번호 새로 정하기') +
+      `<div style="height:1rem"></div><button class="btn sub" data-a="role" data-id="${m.id}" data-on="${m.admin ? '' : 1}">${m.admin ? '관리자에서 빼기' : '관리자로 세우기'}</button><button class="btn sub red" data-a="kick" data-id="${m.id}">성도 명단에서 빼기</button>`);
+  },
+  role: e => run('role', { id: e.id, on: e.on ? 1 : 0 }, '바꾸었습니다.'),
+  kick: e => confirmBox('명단에서 빼기', '이분의 읽기 기록과 로그인 정보가 지워지고 되돌릴 수 없습니다.', 'kickOk', `data-id="${e.id}"`, '명단에서 빼기'),
+  kickOk: e => run('leave', { id: e.id }, '명단에서 뺐습니다.'),
+  me: () => {
+    const D = S.data;
+    open('내 설정', `<label style="margin:0">글씨 크기</label><div class="seg" style="margin:.4rem 0 1rem">${['보통', '크게', '아주 크게'].map((t, i) => `<button class="pill" data-a="size" data-v="${i}" aria-pressed="${S.size === i}">${t}</button>`).join('')}</div>
+    ${inApp() ? '' : '<button class="btn sub" data-a="install">홈 화면에 아이콘 만들기</button>'}<button class="btn sub" data-a="share">성도 초대하기</button>
+    ${S.token && D ? form('profile', `<label>구역이나 부서<input name="group" maxlength="20" value="${esc(D.me.group)}"></label><label class="check"><input type="checkbox" name="share" ${D.me.share ? 'checked' : ''}>내 진도를 성도에게 보이기</label>`, '저장하기') +
+      `${D.me.admin ? '<div style="height:.6rem"></div><button class="btn sub" data-a="notice">공지 쓰기</button>' : ''}<div style="height:.6rem"></div><button class="btn sub" data-a="pin">비밀번호 바꾸기</button><button class="btn sub" data-a="logout">로그아웃</button>${D.me.admin ? '' : '<button class="btn sub red" data-a="leave">탈퇴하기</button>'}`
+      : API ? '<button class="btn" data-a="join">등록하기</button><button class="btn sub" data-a="login">이미 등록했습니다</button>' : ''}`);
+  },
+  size: e => { S.size = +e.v; save(); render(); A.me(); },
+  notice: () => open('공지 쓰기', form('notice', `<textarea name="text" aria-label="공지" maxlength="500">${esc(S.data.notice)}</textarea><p class="hint">비워 두고 저장하면 공지가 내려갑니다.</p>`, '저장하기')),
+  pin: () => open('비밀번호 바꾸기', form('pin', pinIn('old', '지금 비밀번호', 'current-password') + pinIn('pin', '새 비밀번호 <small>(숫자 4자리 이상)</small>', 'new-password'), '바꾸기')),
+  logout: () => confirmBox('로그아웃', Object.keys(S.q).length ? '아직 서버에 올리지 못한 체크가 있습니다. 인터넷에 연결한 뒤 로그아웃해 주세요. 그래도 로그아웃할까요?' : '묵상 메모는 이 폰에 그대로 남습니다.', 'logoutOk', '', '로그아웃'),
+  logoutOk: () => { clearTimeout(timer); S.token = ''; S.data = null; S.reads = {}; S.q = {}; S.guest = false; S.seen = ''; save(); close(); tab = 'today'; render(); },
+  leave: () => confirmBox('탈퇴하기', '읽기 기록과 로그인 정보가 지워지고 되돌릴 수 없습니다. 올린 나눔 글은 남으니, 원하시면 먼저 지워 주세요.', 'leaveOk', '', '탈퇴하기'),
+  leaveOk: async () => { try { await api('leave'); A.logoutOk(); toast('탈퇴했습니다.'); } catch (e) { toast(e.message); } },
+  share: async () => {
+    const d = { title: '세계로교회 2027 성경읽기', text: '세계로교회 성도와 함께 2027년 1년 1독을 시작해요.', url: shareUrl() };
+    if (navigator.share) { try { await navigator.share(d); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(d.url); toast('초대 링크를 복사했습니다.'); } catch (e) { open('성도 초대하기', `<p>아래 링크를 보내 주세요.</p><input readonly aria-label="초대 링크" value="${esc(d.url)}">`); }
+  },
+  install: async () => {
+    if (kakao) return open('홈 화면에 아이콘 만들기', `<p style="margin-bottom:1rem">카카오톡 안에서는 아이콘을 만들 수 없습니다. 먼저 인터넷 앱으로 열어 주세요.</p><a class="btn" href="kakaotalk://web/openExternal?url=${encodeURIComponent(shareUrl())}">인터넷 앱으로 열기</a>`);
+    if (prompt0) { const p = prompt0; prompt0 = null; close(); p.prompt(); return; }
+    open('홈 화면에 아이콘 만들기', ios ? `<ol><li>사파리에서 이 화면을 엽니다.</li><li>화면 아래나 위의 <b>공유</b> 버튼(네모에서 화살표가 올라가는 모양)을 누릅니다. 보이지 않으면 <b>점 세 개</b>를 먼저 누릅니다.</li><li><b>홈 화면에 추가</b>를 누릅니다.</li><li>오른쪽 위 <b>추가</b>를 누르면 아이콘이 생깁니다.</li></ol><p class="hint">아이콘으로 처음 열면 이름과 비밀번호로 한 번 더 로그인합니다.</p>`
+      : `<ol><li>크롬이나 삼성 인터넷에서 이 화면을 엽니다.</li><li>오른쪽 위(또는 아래)의 <b>메뉴</b>를 누릅니다.</li><li><b>홈 화면에 추가</b> 또는 <b>앱 설치</b>를 누릅니다.</li><li><b>추가</b>를 누르면 아이콘이 생깁니다.</li></ol>`);
+  }
+};
+function keepMemo(d, t) { t.trim() ? S.memo[d] = t : delete S.memo[d]; save(); render(); }
+async function run(action, body, msg) {
+  if (run.on) return; run.on = true;
+  try { const r = await api(action, body); take(r); close(); render(); toast(msg); }
+  catch (e) { const el = dlg.querySelector('.err'); el && dlg.open ? el.textContent = e.message : toast(e.message); }
+  finally { run.on = false; }
+}
+const F = {
+  join: f => enter('join', f), login: f => enter('login', f),
+  memo: f => { keepMemo(f.d, f.text); close(); toast('메모를 저장했습니다.'); },
+  post: f => run('post', { text: f.text, day: f.re ? '' : f.d, reply: f.re }, '올렸습니다.'),
+  cheer: f => run('cheer', { to: f.to, text: f.text }, '격려를 보냈습니다.'),
+  reset: f => run('resetPin', { id: f.id, pin: f.pin }, '새 비밀번호로 바꾸었습니다. 본인에게 알려 주세요.'),
+  profile: f => run('profile', { group: f.group, share: f.share ? 1 : 0 }, '저장했습니다.'),
+  notice: f => run('notice', { text: f.text }, '공지를 저장했습니다.'),
+  pin: f => run('pin', { old: f.old, pin: f.pin }, '비밀번호를 바꾸었습니다.')
+};
+async function enter(action, f) {
+  const ops = {}; for (const d in S.reads) ops[d] = 1;
+  const before = S.code;
+  await run(action, { name: f.name.trim(), group: f.group, pin: f.pin, code: f.code || S.code, ops }, action === 'join' ? '등록되었습니다. 함께 읽어요.' : '반갑습니다.');
+  if (action === 'join' && !S.token && before && /참여 코드/.test(dlg.querySelector('.err')?.textContent)) { S.code = ''; save(); A.join(); dlg.querySelector('.err').textContent = '참여 코드를 직접 적어 주세요.'; }
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b.dataset); });
+document.addEventListener('submit', async e => {
+  const f = e.target.dataset.f; if (!f) return; e.preventDefault();
+  const b = e.target.querySelector('.btn'), t = b.textContent, er = e.target.querySelector('.err'); er.textContent = '';
+  b.disabled = true; b.textContent = '잠시만 기다려 주세요';
+  await F[f](Object.fromEntries(new FormData(e.target))); b.disabled = false; b.textContent = t;
+});
+document.addEventListener('input', e => { if (e.target.id === 'find') { find = e.target.value.trim(); $('#plist').innerHTML = people(); } });
+
+let lastDay = today();
+function wake() { if (document.hidden) return; if (today() !== lastDay) { if (day === lastDay) day = today(); lastDay = today(); render(); } sync(); }
+document.addEventListener('visibilitychange', wake); addEventListener('online', () => sync());
+setInterval(() => { if (!document.hidden && !dlg.open && document.activeElement?.id !== 'find') wake(); }, 60000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+render(); sync();
