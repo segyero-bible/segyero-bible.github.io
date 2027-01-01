@@ -29,10 +29,11 @@ try {
   if (old.memo) { old.memos = { [old.data?.me.id || 'guest']: old.memo }; delete old.memo; }
   Object.assign(S, old, JSON.parse(sessionStorage.getItem(KEY) || '{}'));
   if (S.token && S.token.split('.').length !== 3) endSession();
+  if (S.data) ['my', 'verses', 'posts', 'cheers'].forEach(k => { S.data[k] ||= []; });
 } catch (e) { }
 function endSession() {
   S.pend = S.data && Object.keys(S.q).length ? { name: S.data.me.name, q: S.q } : S.pend;
-  S.token = ''; S.data = null; S.reads = {}; S.q = {}; S.guest = false; S.seen = '';
+  opened = false; S.token = ''; S.data = null; S.reads = {}; S.q = {}; S.guest = false; S.seen = '';
 }
 const who = () => S.data?.me.id || 'guest', memo = () => S.memos[who()] || {};
 const hc = location.hash.match(/c=([^&]+)/);
@@ -75,7 +76,25 @@ function take(r) {
   S.reads = {}; for (let i = 0; i < N; i++) if (r.me.reads[i] === '1') S.reads[i] = 1;
   for (const d in S.q) S.q[d] ? S.reads[d] = 1 : delete S.reads[d];
   if (S.guest && S.memos.guest) { S.memos[r.me.id] = { ...S.memos.guest, ...S.memos[r.me.id] }; delete S.memos.guest; }
-  S.data = r; S.guest = false; if (r.code) S.code = r.code; save();
+  S.data = merge(S.data?.me.id === r.me.id ? S.data : null, r); S.guest = false; if (r.code) S.code = r.code; save();
+}
+/* 서버는 최근 기록만 보냄. 더 불러온 이전 글(k = 시트 줄 번호)은 이어 붙여 둠 */
+let opened = false;
+function merge(old, r) {
+  const D = { ...r, my: old?.my || [], cheers: r.cheers, rev: null };
+  if (old?.cheers) { const ids = new Set(r.cheers.map(c => c.id)); D.cheers = [...old.cheers.filter(c => !ids.has(c.id)), ...r.cheers].sort((a, b) => a.at < b.at ? -1 : 1).slice(-200); }
+  if (r.pfrom) {
+    if (opened && old?.pend >= r.pfrom - 1) { const k = {}; old.posts.forEach(p => { k[p.id] = p.k; }); D.posts = [...old.posts.filter(p => (p.re ? k[p.re] : p.k) < r.pfrom), ...r.posts]; D.pfrom = Math.min(old.pfrom, r.pfrom); }
+    if (opened && old?.vend >= r.vfrom - 1) { D.verses = [...old.verses.filter(p => p.k < r.vfrom), ...r.verses]; D.vfrom = Math.min(old.vfrom, r.vfrom); } else if (old) opened = false;
+    D.my = [...D.my.filter(p => p.k < r.vfrom), ...r.verses.filter(p => p.mine)];
+  }
+  if (r.added && !D.posts.some(p => p.id === r.added.id)) D.posts.push(r.added);
+  delete D.added; return D;
+}
+async function openAll() {
+  if (opened || !S.token) return;
+  opened = true; const tk = S.token;
+  try { const r = await api('all'); if (tk !== S.token || !S.data) return; S.data.my = [...r.my, ...S.data.my.filter(p => p.k > r.vend)]; S.data.cheers = r.cheers; save(); render(); } catch (e) { opened = false; }
 }
 let busy = false, again = false;
 async function sync(quiet = true) {
@@ -84,8 +103,8 @@ async function sync(quiet = true) {
   busy = true;
   const sent = { ...S.q }, tk = S.token;
   try {
-    const r = Object.keys(sent).length ? await api('read', { ops: sent, full: 1 }) : await api('sync');
-    if (tk === S.token) { for (const d in sent) if (S.q[d] === sent[d]) delete S.q[d]; take(r); render(); }
+    const r = Object.keys(sent).length ? await api('read', { ops: sent, full: 1 }) : await api('sync', { rev: opened && S.data?.rev || '' });
+    if (tk === S.token) { for (const d in sent) if (S.q[d] === sent[d]) delete S.q[d]; if (r.token && r.same) S.token = r.token; if (!r.same) { take(r); if (S.data) S.data.rev = r.rev || null; render(); } save(); openAll(); }
   } catch (e) { if (!quiet) toast(e.message); }
   busy = false;
   if (again) { again = false; sync(); }
@@ -108,11 +127,12 @@ function book(b) {
 const okVerse = p => BOOKS[p.b] && p.c >= 1 && p.c <= BOOKS[p.b][3] && p.v.length;
 const spans = v => v.reduce((a, n) => { const l = a[a.length - 1]; l && l[1] === n - 1 ? l[1] = n : a.push([n, n]); return a; }, []).map(([x, y]) => range(x, y)).join(', ');
 const ref = p => `${BOOKS[p.b][0]} ${p.c}:${spans(p.v)}`;
-const myVerses = (b, c) => (S.data?.verses || []).filter(p => p.mine && p.b === b && p.c === c);
+const myVerses = (b, c) => (S.data?.my || []).filter(p => p.b === b && p.c === c);
 function dayOf(b, c) { const i = CH.findIndex(x => x[0] === b && x[1] === c); let d = 0; while (d < N - 1 && START[d + 1] <= i) d++; return d; }
 
 /* ---------- 화면 ---------- */
-let R = null, mode = 'post';
+let R = null, mode = 'post', cheerN = 5;
+const HL = { y: '노랑', g: '초록', b: '파랑', p: '분홍', v: '보라' };
 let tab = 'today', day = today(), month = new Date().getFullYear() === 2027 ? new Date().getMonth() : 0, find = '';
 const TABS = [['today', '읽기', I.book], ['cal', '달력', I.cal], ['talk', '나눔', I.talk], ['people', '성도', I.people]];
 const VERSES = [
@@ -149,16 +169,16 @@ function dayCard(d) {
 }
 function vReader() {
   const { b, c, sel } = R, t = book(b), my = myVerses(b, c), d = dayOf(b, c), list = chapters(d), i = list.findIndex(x => x[0] === b && x[1] === c), nx = list[i + 1];
-  const hl = new Set(my.flatMap(p => p.v)), note = {}; my.forEach(p => { if (p.text) note[p.v[p.v.length - 1]] = p.id; });
+  const hl = {}, note = {}; [...my].sort((x, y) => !!y.text - !!x.text).forEach(p => { p.v.forEach(n => { hl[n] = p.color || 'y'; }); if (p.text) note[p.v[p.v.length - 1]] = p.id; });
   const lit = my.some(p => !p.text && p.v.some(n => sel.has(n)));
   return `<div class="rhead"><button data-a="back" aria-label="돌아가기">${I.left}</button><h1>${BOOKS[b][0]} ${c}${unit(b)}</h1></div>
   <p class="hint c">${S.token ? '구절을 누르면 하이라이트를 하거나 묵상을 적을 수 있습니다.' : '로그인하면 하이라이트와 묵상을 남길 수 있습니다.'}</p>
-  <section class="card verses">${t ? t[c - 1].map((x, k) => { const n = k + 1; return `<button class="v ${hl.has(n) ? 'hl' : ''}" data-a="v" data-n="${n}" aria-pressed="${sel.has(n)}"><b>${n}</b><span>${esc(x)}</span></button>${note[n] ? `<button class="pill vnote" data-a="note" data-id="${esc(note[n])}">내 묵상 보기</button>` : ''}`; }).join('')
+  <section class="card verses">${t ? t[c - 1].map((x, k) => { const n = k + 1; return `<button class="v ${hl[n] ? 'hl hc-' + (HL[hl[n]] ? hl[n] : 'y') : ''}" data-a="v" data-n="${n}" aria-pressed="${sel.has(n)}"><b>${n}</b><span>${esc(x)}</span></button>${note[n] ? `<button class="pill vnote" data-a="note" data-id="${esc(note[n])}">내 묵상 보기</button>` : ''}`; }).join('')
     : R.bad ? '<p class="c">말씀을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.</p><button class="btn sub" data-a="again">다시 불러오기</button>' : wait()}</section>
   <div class="rend">${nx ? `<button class="btn" data-a="read" data-b="${nx[0]}" data-n="${nx[1]}">다음 ${BOOKS[nx[0]][0]} ${nx[1]}${unit(nx[0])}</button>` : readBtn(d)}
   <a class="btn sub" target="_blank" rel="noopener noreferrer" href="https://www.bskorea.or.kr/bible/korbibReadpage.php?version=GAE&amp;book=${BOOKS[b][2]}&amp;chap=${c}">개역개정으로 보기</a>
   <p class="hint c">본문: 성경전서 개역한글판 (대한성서공회)</p></div>
-  ${sel.size ? `<div class="vbar" role="group" aria-label="고른 구절"><p>${spans([...sel].sort((x, y) => x - y))}절을 골랐습니다 <button data-a="vclear">취소</button></p><div><button class="btn sub" data-a="${lit ? 'unmark' : 'mark1'}">${lit ? '하이라이트 지우기' : '하이라이트'}</button><button class="btn" data-a="vmemo">묵상 쓰기</button></div></div>` : ''}`;
+  ${sel.size ? `<div class="vbar" role="group" aria-label="고른 구절"><p>${spans([...sel].sort((x, y) => x - y))}절을 골랐습니다 <button data-a="vclear">취소</button></p><div class="pal">${Object.entries(HL).map(([k, t]) => `<button class="hc-${k}" data-a="mark1" data-k="${k}" aria-label="${t} 하이라이트"><i></i>${t}</button>`).join('')}</div><div class="bs">${lit ? '<button class="btn sub" data-a="unmark">하이라이트 지우기</button>' : ''}<button class="btn" data-a="vmemo">묵상 쓰기</button></div></div>` : ''}`;
 }
 function vToday() {
   const t = today(), n = count(), m = missed().length, D = S.data, v = VERSES[day % 3], nc = newCheers();
@@ -200,7 +220,7 @@ const react = (p, v, ks) => ks.map(k => `<button data-a="react" data-id="${esc(p
 function verseCard(p) {
   const t = book(p.b)?.[p.c - 1];
   return `<article class="card post"><header><b>${esc(p.name)}</b><span class="tag">${ref(p)}</span><small>${ago(p.at)}</small></header>
-  <button class="quote" data-a="read" data-b="${p.b}" data-n="${p.c}" data-v="${p.v[0]}" aria-label="${ref(p)} 본문 열기">${t ? esc(p.v.map(n => t[n - 1] || '').join(' ')) : '말씀을 불러오는 중입니다.'}</button>${p.text ? `<p>${esc(p.text)}</p>` : ''}
+  <button class="quote" data-a="read" data-b="${p.b}" data-n="${p.c}" data-v="${p.v[0]}" aria-label="${ref(p)} 본문 열기">${t ? `<span class="hc-${HL[p.color] ? p.color : 'y'}">${esc(p.v.map(n => t[n - 1] || '').join(' '))}</span>` : '말씀을 불러오는 중입니다.'}</button>${p.text ? `<p>${esc(p.text)}</p>` : ''}
   <div class="acts">${react(p, 1, Object.keys(KN))}${p.mine || S.data.me.admin ? `<button class="plain" data-a="del" data-id="${esc(p.id)}" data-w="1">삭제</button>` : ''}</div></article>`;
 }
 function vTalk() {
@@ -211,19 +231,19 @@ function vTalk() {
   ${p.re ? '' : `<button class="plain" data-a="write" data-re="${p.id}">답글</button>`}${p.mine || D.me.admin ? `<button class="plain" data-a="del" data-id="${p.id}">삭제</button>` : ''}</div></article>`;
   const tops = D.posts.filter(p => !p.re).reverse();
   return `${D.notice ? `<div class="card notice"><b>공지</b>${esc(D.notice)}</div>` : ''}<div class="two"><button class="btn ${mode === 'post' ? '' : 'sub'}" data-a="write" data-go="1">받은 은혜 나누기</button><button class="btn ${mode === 'verse' ? '' : 'sub'}" data-a="verses" aria-pressed="${mode === 'verse'}">구절 나눔</button></div>
-  ${mode === 'verse' ? vVerses(D) : tops.map(p => { const r = D.posts.filter(x => x.re === p.id); return `<div class="card">${post(p)}${r.length ? `<div class="replies">${r.map(post).join('')}</div>` : ''}</div>`; }).join('') || '<p class="c hint" style="padding:1.5rem 0">아직 올라온 나눔이 없습니다. 첫 나눔을 적어 주세요.</p>'}`;
+  ${mode === 'verse' ? vVerses(D) : tops.map(p => { const r = D.posts.filter(x => x.re === p.id); return `<div class="card">${post(p)}${r.length ? `<div class="replies">${r.map(post).join('')}</div>` : ''}</div>`; }).join('') || '<p class="c hint" style="padding:1.5rem 0">아직 올라온 나눔이 없습니다. 첫 나눔을 적어 주세요.</p>'}${mode === 'post' && D.pfrom > 2 ? '<button class="btn sub more" data-a="older">이전 나눔 더 보기</button>' : ''}`;
 }
 function vVerses(D) {
-  const l = D.verses.filter(okVerse).slice(-100).reverse();
+  const l = D.verses.filter(okVerse).reverse();
   return `<button class="btn sub pickv" data-a="pick">오늘 말씀에서 구절 고르기</button><p class="hint c">하이라이트한 구절과 묵상이 여기에 모이고, 가입한 성도가 함께 봅니다.</p>
-  ${l.map(verseCard).join('') || '<p class="c hint" style="padding:1.5rem 0">아직 나눈 구절이 없습니다. 마음에 남은 구절을 골라 보세요.</p>'}`;
+  ${l.map(verseCard).join('') || '<p class="c hint" style="padding:1.5rem 0">아직 나눈 구절이 없습니다. 마음에 남은 구절을 골라 보세요.</p>'}${D.vfrom > 2 ? '<button class="btn sub more" data-a="older" data-w="1">이전 구절 더 보기</button>' : ''}`;
 }
 function vPeople() {
   if (!S.token) return gate('함께 읽는 성도를 보고 격려를 보낼 수 있습니다.');
   const D = S.data; if (!D) return wait();
   return `<section class="card"><div class="stats" style="margin:0"><div><b>${D.members.length}명</b>함께하는 성도</div><div><b>${D.todayCount}명</b>오늘 읽음</div><div><b>${D.total}일</b>함께 읽은 날</div></div></section>
   <button class="btn sub" style="margin-top:.7rem" data-a="share">성도 초대하기</button>
-  <h2>받은 격려</h2><div class="card list">${[...D.cheers].reverse().slice(0, 5).map(c => `<div class="row"><div>${esc(c.text)}<small>${esc(c.name)} 성도 · ${ago(c.at)}</small></div>${c.from ? `<button class="pill" data-a="cheer" data-id="${c.from}">답하기</button>` : ''}</div>`).join('') || '<p class="hint" style="padding:.8rem 0">아직 받은 격려가 없습니다. 먼저 한 분께 보내 보세요.</p>'}</div>
+  <h2>받은 격려</h2><div class="card list">${[...D.cheers].reverse().slice(0, cheerN).map(c => `<div class="row"><div>${esc(c.text)}<small>${esc(c.name)} 성도 · ${ago(c.at)}</small></div>${c.from ? `<button class="pill" data-a="cheer" data-id="${c.from}">답하기</button>` : ''}</div>`).join('') || '<p class="hint" style="padding:.8rem 0">아직 받은 격려가 없습니다. 먼저 한 분께 보내 보세요.</p>'}</div>${D.cheers.length > cheerN ? '<button class="btn sub more" data-a="cheerMore">지난 격려 더 보기</button>' : ''}
   <h2>함께 읽는 성도</h2><input id="find" type="search" placeholder="이름 찾기" aria-label="이름 찾기" value="${esc(find)}" style="margin:0 0 .7rem"><div class="card list" id="plist">${people()}</div>`;
 }
 function people() {
@@ -280,10 +300,18 @@ const A = {
     const n = +e.n; if (!R.sel.delete(n)) { if (R.sel.size >= 30) return toast('한 번에 30절까지 고를 수 있습니다.'); R.sel.add(n); } render();
   },
   vclear: () => { R.sel.clear(); render(); },
-  mark1: () => verseSend('mark', '', '하이라이트했습니다. 구절 나눔에서도 볼 수 있습니다.').catch(() => { }),
+  cheerMore: () => { cheerN += 20; render(); },
+  older: async e => {
+    if (A.older.on) return; A.older.on = true; const D = S.data, v = !!e.w; toast('이전 글을 불러오는 중입니다.');
+    try {
+      const r = await api('older', { verse: v ? 1 : 0, before: v ? D.vfrom : D.pfrom }), X = S.data, k = v ? 'verses' : 'posts', has = new Set(X[k].map(p => p.id));
+      X[k] = [...r[k].filter(p => !has.has(p.id)), ...X[k]]; X[v ? 'vfrom' : 'pfrom'] = r.from; render(); $('#toast').classList.remove('on');
+    } catch (x) { toast(x.message); } finally { A.older.on = false; }
+  },
+  mark1: e => verseSend('mark', '', '하이라이트했습니다. 구절 나눔에서도 볼 수 있습니다.', e.k).catch(() => { }),
   unmark: () => verseSend('unmark', '', '하이라이트를 지웠습니다.').catch(() => { }),
   vmemo: () => { const v = [...R.sel].sort((a, b) => a - b); open('구절 묵상', `<p class="tag">${ref({ b: R.b, c: R.c, v })}</p>` + form('verse', `<textarea name="text" aria-label="묵상" required maxlength="1000" placeholder="이 말씀에서 받은 은혜를 적어 보세요"></textarea><p class="hint">저장하면 구절 나눔에 올라가고, 가입한 성도가 함께 봅니다. 혼자 볼 메모는 읽기 화면의 묵상 메모에 적어 주세요.</p>`, '저장하기')); },
-  note: e => { const p = S.data.verses.find(x => x.id === e.id); if (p) open(ref(p), `<p class="full">${esc(p.text)}</p><button class="btn sub red" data-a="del" data-id="${esc(p.id)}" data-w="1">묵상 지우기</button>`); },
+  note: e => { const p = S.data.my.find(x => x.id === e.id); if (p) open(ref(p), `<p class="full">${esc(p.text)}</p><button class="btn sub red" data-a="del" data-id="${esc(p.id)}" data-w="1">묵상 지우기</button>`); },
   verses: () => { mode = 'verse'; render(); },
   pick: () => { const [b, c] = chapters(today())[0]; A.read({ b, n: c }); },
   join: () => open('회원가입', form('join', `<label>이름 <small>(로그인할 때 쓰는 아이디입니다)</small><input name="name" required minlength="2" maxlength="12" autocomplete="username" placeholder="홍길동"></label>
@@ -309,7 +337,9 @@ const A = {
     try { await api('react', { id: e.id, kind: e.k, on, verse: e.w ? 1 : 0 }); save(); } catch (x) { r[1] = on ? 0 : 1; r[0] += on ? -1 : 1; render(); toast(x.message); }
   },
   del: e => confirmBox('나눔 삭제', '이 글을 지울까요? 지우면 앱에서 다시 볼 수 없습니다.', 'delOk', `data-id="${e.id}" ${e.w ? 'data-w="1"' : ''}`, '지우기'),
-  delOk: e => run('remove', { id: e.id, verse: e.w ? 1 : 0 }, '글을 지웠습니다.'),
+  delOk: async e => {
+    if (await run('remove', { id: e.id, verse: e.w ? 1 : 0 }, '글을 지웠습니다.')) { ['posts', 'verses', 'my'].forEach(k => { S.data[k] = S.data[k].filter(p => p.id !== e.id); }); save(); render(); }
+  },
   cheer: e => {
     const m = S.data.members.find(x => x.id === e.id); if (!m) return;
     open(`${esc(m.name)} 성도에게`, CHEERS.map(c => `<button class="btn sub" data-a="cheerGo" data-id="${m.id}" data-t="${c}">${c}</button>`).join('') +
@@ -359,19 +389,20 @@ function leaveReader() { if (R) { R = null; if (history.state?.r) history.back()
 addEventListener('popstate', () => { if (R && !history.state?.r) { R = null; close(); render(); scrollTo(0, backY); } });
 const PRIVACY = `<ul><li><b>모으는 것</b> 이름, 구역이나 부서, 비밀번호(원래 숫자를 알아볼 수 없게 바꾼 값), 읽기 기록, 나눔과 격려 글, 하이라이트와 묵상</li><li><b>쓰는 곳</b> 세계로교회 성도가 함께 성경을 읽고 격려하는 데에만 씁니다.</li><li><b>보는 사람</b> 이름, 구역, 진도, 나눔, 하이라이트와 구절 묵상은 가입한 성도가 봅니다. 격려는 받은 분의 화면에만 나옵니다. 관리자는 운영에 필요할 때 저장된 기록을 볼 수 있습니다.</li><li><b>보관</b> 교회 관리자의 구글 시트(구글 서버, 해외일 수 있음)에 탈퇴할 때까지 보관합니다. 탈퇴하면 지웁니다.</li><li>동의하지 않으셔도 되며, 그때는 '혼자 먼저 써 보기'로 읽기 체크만 하실 수 있습니다. 만 14세 미만은 보호자가 함께 가입해 주세요.</li></ul>`;
 let sending = 0;
-async function verseSend(action, text, msg) {
-  const { b, c } = R, v = [...R.sel].sort((x, y) => x - y), D = S.data, was = D.verses; if (!v.length) return;
+async function verseSend(action, text, msg, color = 'y') {
+  const { b, c } = R, v = [...R.sel].sort((x, y) => x - y), D = S.data, was = [D.verses, D.my]; if (!v.length) return;
   const zero = { amen: [0, 0], thanks: [0, 0], cheer: [0, 0] };
-  D.verses = action === 'mark' ? [...was, { id: 'new' + Date.now(), at: new Date().toISOString(), name: D.me.name, mine: true, b, c, v, text, r: zero }]
-    : was.map(p => p.mine && !p.text && p.b === b && p.c === c ? { ...p, v: p.v.filter(n => !v.includes(n)) } : p).filter(p => p.v.length);
+  const off = l => l.map(p => p.mine && !p.text && p.b === b && p.c === c && (action === 'unmark' || p.color !== color) ? { ...p, v: p.v.filter(n => !v.includes(n)) } : p).filter(p => p.v.length);
+  if (!text) { D.verses = off(D.verses); D.my = off(D.my); }
+  if (action === 'mark') { const p = { id: 'new' + Date.now(), k: 1e9, at: new Date().toISOString(), name: D.me.name, mine: true, b, c, v, text, color, r: zero }; D.verses = [...D.verses, p]; D.my = [...D.my, p]; }
   R.sel.clear(); render(); sending++;
-  try { const r = await api(action, { b, c, v, text }); if (sending === 1) take(r); toast(msg); }
-  catch (e) { if (S.data === D) D.verses = was; toast(e.message); throw e; }
+  try { const r = await api(action, { b, c, v, text, color }); if (sending === 1) take(r); toast(msg); }
+  catch (e) { if (S.data === D) [D.verses, D.my] = was; toast(e.message); throw e; }
   finally { sending--; render(); }
 }
 async function run(action, body, msg) {
   if (run.on) return; run.on = true;
-  try { const r = await api(action, body); take(r); close(); render(); toast(msg); }
+  try { const r = await api(action, body); take(r); close(); render(); toast(msg); openAll(); return true; }
   catch (e) { const el = dlg.querySelector('.err'); el && dlg.open ? el.textContent = e.message : toast(e.message); }
   finally { run.on = false; }
 }
