@@ -89,9 +89,11 @@ ol{padding-left:1.4rem}ol li{margin:.5rem 0}
 .pickv+.hint{margin:.6rem 0 1rem}
 .rhead{display:flex;align-items:center;margin-bottom:.3rem}.rhead button{width:2.8rem;height:2.8rem;display:grid;place-items:center;color:var(--navy);margin-left:-.5rem}.rhead svg{width:1.6rem}.rhead h1{flex:1;text-align:center;font-size:1.5rem;padding-right:2.3rem}
 .verses{margin-top:.8rem;padding:.6rem}
-.v{display:flex;gap:.6rem;width:100%;text-align:left;padding:.5rem;border-radius:.4rem;font-size:1.08rem;line-height:1.8;border:2px solid transparent}
-.v b{flex:none;min-width:1.5rem;font-size:.8rem;line-height:2.4;color:#7A5A1E;text-align:right}.v.hl span{background:#F6E3B4;box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:.15rem 0}
-.v span{flex:1}.v.hl span{flex:0 1 auto;display:inline}.v[aria-pressed=true]{border-color:var(--navy);background:var(--tint)}
+.v{display:block;position:relative;width:100%;text-align:left;padding:.45rem .4rem .45rem 2.3rem;font-size:1.08rem;line-height:1.8}
+.v b{position:absolute;left:0;top:.45rem;width:1.8rem;font-size:.8rem;line-height:2.43;color:#7A5A1E;text-align:right}
+/* 하이라이트는 줄마다 글자 너비만큼만 칠하고, 고른 구절은 글자 아래 점선으로 표시 */
+.v.hl span{background:#FFF79A;border-radius:.3rem;padding:.17em .18em;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.v[aria-pressed=true] span{text-decoration:underline dotted var(--navy) 2px;text-underline-offset:.32em;text-decoration-skip-ink:none}
 .vnote{margin:.1rem 0 .5rem 2.6rem}.rend{margin-top:1rem}.rend .hint{margin-top:.8rem}
 .vbar{position:fixed;left:0;right:0;bottom:calc(3.75rem + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--line);z-index:4;padding:.6rem 1rem .8rem}.vbar>*{max-width:34rem;margin:0 auto}.vbar p{display:flex;justify-content:space-between;align-items:center;font-weight:500}.vbar p button{min-height:2.75rem;padding:0 .6rem;text-decoration:underline;color:var(--sub)}.vbar>div{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.vbar .btn{margin:0;min-height:3.1rem;font-size:1rem;padding:.4rem}
 main:has(.vbar){padding-bottom:9rem}
