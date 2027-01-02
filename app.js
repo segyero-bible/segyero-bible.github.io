@@ -110,6 +110,7 @@ async function sync(quiet = true) {
   } catch (e) { if (!quiet) toast(e.message); }
   busy = false;
   if (again) { again = false; sync(); }
+  greet();
 }
 let timer;
 function mark(d, on) {
@@ -330,6 +331,12 @@ const HELLO = {
   verse: '“하나님께 가까이 함이 내게 복이라!”', ref: '시편 73:28',
   text: '올 한 해도 하나님의 말씀을 가까이 하며 하나님의 사랑과 은혜, 하늘의 축복을 날마다 충만히 누리시기를 바랍니다.'
 };
+function hello() {
+  S.hello[S.data.me.id] = new Date().toISOString(); save();
+  open(`${esc(S.data.me.name)} 성도님, 환영합니다`, `<p class="creed">${HELLO.verse}<small>${HELLO.ref}</small></p><p style="margin:1rem 0 1.3rem">${HELLO.text}</p><button class="btn" data-a="close">말씀 읽기 시작하기</button>`);
+}
+/* 이 기능이 생기기 전에 가입한 성도에게도 앱을 열 때 한 번 보임(1월 16일까지). 말씀을 읽거나 글을 쓰는 중에는 띄우지 않음 */
+const greet = () => { if (S.token && S.data && !S.hello[S.data.me.id] && Date.now() < Date.parse('2027-01-17T00:00:00+09:00') && !document.hidden && !dlg.open && !R && !P && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) hello(); };
 const CHEERS = ['함께 읽어서 힘이 됩니다.', '오늘도 말씀으로 승리하세요.', '기도로 응원합니다.', '천천히 함께 가요.'];
 
 const A = {
@@ -500,10 +507,7 @@ async function enter(action, f) {
   const before = S.code;
   const ok = await run(action, { name, group: f.group, pin: f.pin, code: f.code || S.code, ops, keep: S.keep ? 1 : 0, agree: f.agree1 && f.agree2 ? 1 : 0 }, action === 'join' ? '가입되었습니다. 함께 읽어요.' : '반갑습니다.');
   if (S.token) { S.pend = null; save(); }
-  if (ok && action === 'join' && S.data) {
-    S.hello[S.data.me.id] = new Date().toISOString(); save();
-    open(`${esc(S.data.me.name)} 성도님, 환영합니다`, `<p class="creed">${HELLO.verse}<small>${HELLO.ref}</small></p><p style="margin:1rem 0 1.3rem">${HELLO.text}</p><button class="btn" data-a="close">말씀 읽기 시작하기</button>`);
-  }
+  if (ok && S.data) action === 'join' ? hello() : greet();
   if (action === 'join' && !S.token && before && /참여 코드/.test(dlg.querySelector('.err')?.textContent)) { S.code = ''; save(); A.join(); dlg.querySelector('.err').textContent = '참여 코드가 바뀌었습니다. 새 코드를 직접 적어 주세요.'; }
 }
 document.addEventListener('change', e => { if (e.target.dataset.c === 'keep') { S.keep = e.target.checked; save(); document.querySelectorAll('[data-c=keep]').forEach(x => { x.checked = S.keep; }); } });
