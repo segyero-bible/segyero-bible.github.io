@@ -16,8 +16,8 @@ const I = {
 
 /* ---------- 저장 ---------- */
 /* 이 폰에 늘 남는 것(DEV)과 로그인에 딸린 것을 나눔. '로그인 유지'를 안 켜면 뒤의 것은 앱을 닫을 때 사라짐 */
-let S = { ver: 'krv', bk: {}, size: 0, code: '', keep: false, memos: {}, pend: null, reads: {}, q: {}, token: '', data: null, guest: false, seen: '' };
-const DEV = ['ver', 'bk', 'size', 'code', 'keep', 'memos', 'pend'], pickS = f => Object.fromEntries(Object.entries(S).filter(([k]) => f(k)));
+let S = { ver: 'krv', bk: {}, size: 0, code: '', keep: false, memos: {}, pend: null, hello: {}, reads: {}, q: {}, token: '', data: null, guest: false, seen: '' };
+const DEV = ['ver', 'bk', 'size', 'code', 'keep', 'memos', 'pend', 'hello'], pickS = f => Object.fromEntries(Object.entries(S).filter(([k]) => f(k)));
 const save = () => {
   const stay = S.keep || S.guest || !S.token;
   try {
@@ -293,7 +293,7 @@ function vPeople() {
   const D = S.data; if (!D) return wait();
   return `<section class="card"><div class="stats" style="margin:0"><div><b>${D.members.length}명</b>함께하는 성도</div><div><b>${D.todayCount}명</b>오늘 읽음</div><div><b>${D.total}일</b>함께 읽은 날</div></div></section>
   <button class="btn sub" style="margin-top:.7rem" data-a="share">성도 초대하기</button>
-  <h2>받은 격려</h2><div class="card list">${[...D.cheers].reverse().slice(0, cheerN).map(c => `<div class="row"><div>${esc(c.text)}<small>${esc(c.name)} 성도 · ${ago(c.at)}</small></div>${c.from ? `<button class="pill" data-a="cheer" data-id="${c.from}">답하기</button>` : ''}</div>`).join('') || '<p class="hint" style="padding:.8rem 0">아직 받은 격려가 없습니다. 먼저 한 분께 보내 보세요.</p>'}</div>${D.cheers.length > cheerN ? '<button class="btn sub more" data-a="cheerMore">지난 격려 더 보기</button>' : ''}
+  <h2>받은 격려</h2><div class="card list">${[...D.cheers].reverse().slice(0, cheerN).map(c => `<div class="row"><div>${esc(c.text)}<small>${esc(c.name)} 성도 · ${ago(c.at)}</small></div>${c.from ? `<button class="pill" data-a="cheer" data-id="${c.from}">답하기</button>` : ''}</div>`).join('') + (S.hello[D.me.id] && D.cheers.length <= cheerN ? `<div class="row"><div>${HELLO.verse} (${HELLO.ref})<br>${HELLO.text}<small>세계로교회 · ${ago(S.hello[D.me.id])}</small></div></div>` : '') || '<p class="hint" style="padding:.8rem 0">아직 받은 격려가 없습니다. 먼저 한 분께 보내 보세요.</p>'}</div>${D.cheers.length > cheerN ? '<button class="btn sub more" data-a="cheerMore">지난 격려 더 보기</button>' : ''}
   <h2>함께 읽는 성도</h2><input id="find" type="search" placeholder="이름 찾기" aria-label="이름 찾기" value="${esc(find)}" style="margin:0 0 .7rem"><div class="card list" id="plist">${people()}</div>`;
 }
 function people() {
@@ -325,6 +325,11 @@ let prompt0 = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt0 = e; });
 addEventListener('appinstalled', () => { prompt0 = null; toast('아이콘을 만들었습니다.'); });
 const shareUrl = () => location.origin + location.pathname + (S.code ? '#c=' + encodeURIComponent(S.code) : '');
+/* 새로 가입한 성도에게 자동으로 보이는 격려. 문구는 여기만 고치면 됨 */
+const HELLO = {
+  verse: '“하나님께 가까이 함이 내게 복이라!”', ref: '시편 73:28',
+  text: '올 한 해도 하나님의 말씀을 가까이 하며 하나님의 사랑과 은혜, 하늘의 축복을 날마다 충만히 누리시기를 바랍니다.'
+};
 const CHEERS = ['함께 읽어서 힘이 됩니다.', '오늘도 말씀으로 승리하세요.', '기도로 응원합니다.', '천천히 함께 가요.'];
 
 const A = {
@@ -493,8 +498,12 @@ async function enter(action, f) {
   }
   const ops = S.pend?.name === name ? { ...S.pend.q } : {}; if (S.guest) for (const d in S.reads) ops[d] = 1;
   const before = S.code;
-  await run(action, { name, group: f.group, pin: f.pin, code: f.code || S.code, ops, keep: S.keep ? 1 : 0, agree: f.agree1 && f.agree2 ? 1 : 0 }, action === 'join' ? '가입되었습니다. 함께 읽어요.' : '반갑습니다.');
+  const ok = await run(action, { name, group: f.group, pin: f.pin, code: f.code || S.code, ops, keep: S.keep ? 1 : 0, agree: f.agree1 && f.agree2 ? 1 : 0 }, action === 'join' ? '가입되었습니다. 함께 읽어요.' : '반갑습니다.');
   if (S.token) { S.pend = null; save(); }
+  if (ok && action === 'join' && S.data) {
+    S.hello[S.data.me.id] = new Date().toISOString(); save();
+    open(`${esc(S.data.me.name)} 성도님, 환영합니다`, `<p class="creed">${HELLO.verse}<small>${HELLO.ref}</small></p><p style="margin:1rem 0 1.3rem">${HELLO.text}</p><button class="btn" data-a="close">말씀 읽기 시작하기</button>`);
+  }
   if (action === 'join' && !S.token && before && /참여 코드/.test(dlg.querySelector('.err')?.textContent)) { S.code = ''; save(); A.join(); dlg.querySelector('.err').textContent = '참여 코드가 바뀌었습니다. 새 코드를 직접 적어 주세요.'; }
 }
 document.addEventListener('change', e => { if (e.target.dataset.c === 'keep') { S.keep = e.target.checked; save(); document.querySelectorAll('[data-c=keep]').forEach(x => { x.checked = S.keep; }); } });
